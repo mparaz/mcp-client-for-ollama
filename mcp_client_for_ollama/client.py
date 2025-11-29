@@ -79,6 +79,9 @@ class MCPClient:
             'config_path': None,
             'auto_discovery': False
         }
+        
+        # Tutorial mode settings
+        self.show_api_interactions = False  # By default, don't show API interactions
 
     def display_current_model(self):
         """Display the currently selected model"""
@@ -193,6 +196,77 @@ class MCPClient:
             if len(self.chat_history) > max_history:
                 self.console.print(f"[dim](Showing last {max_history} of {len(self.chat_history)} conversations)[/dim]")
 
+    def _display_api_request(self, chat_params: dict):
+        """Display the API request details for tutorial purposes"""
+        if not self.show_api_interactions:
+            return
+
+        self.console.print()
+        self.console.print(Panel("[bold magenta]🚀 Sending Request to Ollama[/bold magenta]", border_style="magenta"))
+        
+        # Show Model
+        self.console.print(f"[bold]Model:[/bold] {chat_params.get('model')}")
+        
+        # Show Tools
+        tools = chat_params.get('tools')
+        if tools:
+            self.console.print(f"[bold]Tools ({len(tools)}):[/bold]")
+            # Create a simplified view of tools for display
+            simple_tools = []
+            for t in tools:
+                if 'function' in t:
+                    simple_tools.append({
+                        "name": t['function'].get('name'),
+                        "description": t['function'].get('description'),
+                        "parameters": "..." # Truncate parameters for readability
+                    })
+            self.console.print(simple_tools)
+        else:
+            self.console.print("[dim]No tools provided[/dim]")
+            
+        # Show Messages
+        messages = chat_params.get('messages', [])
+        self.console.print(f"[bold]Messages ({len(messages)}):[/bold]")
+        for msg in messages:
+            role = msg.get('role')
+            content = msg.get('content', '')
+            # Truncate long content
+            if len(content) > 100:
+                content = content[:100] + "..."
+            
+            style = "green" if role == "user" else "blue" if role == "assistant" else "yellow"
+            self.console.print(f"[{style}]{role}[/{style}]: {content}")
+            
+            if 'tool_calls' in msg:
+                self.console.print(f"  [dim]Tool calls: {len(msg['tool_calls'])}[/dim]")
+                
+        self.console.print(Panel("[dim magenta]End Request[/dim magenta]", border_style="magenta"))
+        self.console.print()
+
+    def _display_api_response(self, response_text: str, tool_calls: list):
+        """Display the API response details for tutorial purposes"""
+        if not self.show_api_interactions:
+            return
+
+        self.console.print()
+        self.console.print(Panel("[bold cyan]📥 Received Response from Ollama[/bold cyan]", border_style="cyan"))
+        
+        if response_text:
+            self.console.print("[bold]Content:[/bold]")
+            self.console.print(response_text)
+            
+        if tool_calls:
+            self.console.print(f"[bold]Tool Calls ({len(tool_calls)}):[/bold]")
+            for tool in tool_calls:
+                name = tool.function.name
+                args = tool.function.arguments
+                self.console.print(f"  • [bold]{name}[/bold]({args})")
+        else:
+            self.console.print("[dim]No tool calls in response[/dim]")
+            
+        self.console.print(Panel("[dim cyan]End Response[/dim cyan]", border_style="cyan"))
+        self.console.print()
+
     async def process_query(self, query: str) -> str:
         """Process a query using Ollama and available tools"""
         # Create base message with current query
@@ -265,6 +339,9 @@ class MCPClient:
         if supports_thinking:
             chat_params["think"] = self.thinking_mode
 
+        # Display API request
+        self._display_api_request(chat_params)
+
         # Initial Ollama API call with the query and available tools
         stream = await self.ollama.chat(**chat_params)
 
@@ -277,6 +354,9 @@ class MCPClient:
             show_thinking=self.show_thinking,
             show_metrics=self.show_metrics
         )
+
+        # Display API response
+        self._display_api_response(response_text, tool_calls)
 
         # response_text will be either empty or contain a response
         # Append the assistant's response to messages helps maintain context and fix ollama cloud tool call issues
@@ -366,6 +446,9 @@ class MCPClient:
             if supports_thinking:
                 chat_params_followup["think"] = self.thinking_mode
 
+            # Display API request (follow-up)
+            self._display_api_request(chat_params_followup)
+
             stream = await self.ollama.chat(**chat_params_followup)
 
             # Process the streaming response with thinking mode support
@@ -375,6 +458,9 @@ class MCPClient:
                 show_thinking=self.show_thinking,
                 show_metrics=self.show_metrics
             )
+
+            # Display API response (follow-up)
+            self._display_api_response(followup_response, pending_tool_calls)
 
             messages.append({
                 "role": "assistant",
@@ -457,6 +543,7 @@ class MCPClient:
             try:
                 # Use await to call the async method
                 query = await self.get_user_input()
+                query = query.strip()
 
                 if query.lower() in ['quit', 'q', 'exit', 'bye']:
                     self.console.print("[yellow]Exiting...[/yellow]")
@@ -500,6 +587,10 @@ class MCPClient:
 
                 if query.lower() in ['show-metrics', 'sm']:
                     self.toggle_show_metrics()
+                    continue
+
+                if query.lower() in ['api-log', 'al']:
+                    self.toggle_api_interactions()
                     continue
 
                 if query.lower() in ['clear', 'cc']:
@@ -599,7 +690,8 @@ class MCPClient:
             "• Type [bold]model-config[/bold] or [bold]mc[/bold] to configure system prompt and model parameters\n"
             f"• Type [bold]thinking-mode[/bold] or [bold]tm[/bold] to toggle thinking mode\n"
             "• Type [bold]show-thinking[/bold] or [bold]st[/bold] to toggle thinking text visibility\n"
-            "• Type [bold]show-metrics[/bold] or [bold]sm[/bold] to toggle performance metrics display\n\n"
+            "• Type [bold]show-metrics[/bold] or [bold]sm[/bold] to toggle performance metrics display\n"
+            "• Type [bold]api-log[/bold] or [bold]al[/bold] to toggle API request/response logging\n\n"
 
             "[bold cyan]Agent Mode:[/bold cyan] [bold magenta](New!)[/bold magenta]\n"
             "• Type [bold]loop-limit[/bold] or [bold]ll[/bold] to set the maximum tool loop iterations\n\n"
@@ -710,6 +802,17 @@ class MCPClient:
         else:
             self.console.print("[cyan]🔇 Performance metrics will be hidden for a cleaner output.[/cyan]")
 
+    def toggle_api_interactions(self):
+        """Toggle whether API interactions are shown"""
+        self.show_api_interactions = not self.show_api_interactions
+        status = "enabled" if self.show_api_interactions else "disabled"
+        self.console.print(f"[green]API interaction logging {status}![/green]")
+
+        if self.show_api_interactions:
+            self.console.print("[cyan]📋 API requests and responses will be displayed.[/cyan]")
+        else:
+            self.console.print("[cyan]🔇 API interactions will be hidden.[/cyan]")
+
     async def set_loop_limit(self):
         """Configure the maximum number of follow-up tool loops per query."""
         user_input = await self.get_user_input(f"Loop limit (current: {self.loop_limit})")
@@ -756,6 +859,7 @@ class MCPClient:
             f"{thinking_status}"
             f"Tool execution display: [{'green' if self.show_tool_execution else 'red'}]{'Enabled' if self.show_tool_execution else 'Disabled'}[/{'green' if self.show_tool_execution else 'red'}]\n"
             f"Performance metrics: [{'green' if self.show_metrics else 'red'}]{'Enabled' if self.show_metrics else 'Disabled'}[/{'green' if self.show_metrics else 'red'}]\n"
+            f"API logging: [{'green' if self.show_api_interactions else 'red'}]{'Enabled' if self.show_api_interactions else 'Disabled'}[/{'green' if self.show_api_interactions else 'red'}]\n"
             f"Agent loop limit: [cyan]{self.loop_limit}[/cyan]\n"
             f"Human-in-the-Loop confirmations: [{'green' if self.hil_manager.is_enabled() else 'red'}]{'Enabled' if self.hil_manager.is_enabled() else 'Disabled'}[/{'green' if self.hil_manager.is_enabled() else 'red'}]\n"
             f"Conversation entries: {history_count}\n"
